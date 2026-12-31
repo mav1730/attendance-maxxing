@@ -6,11 +6,16 @@ const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
   globalIgnores([
+    // Build and tooling output
+    ".next/**",
     "dist/**",
     ".vinext/**",
     ".wrangler/**",
     "outputs/**",
     "work/**",
+    // Third-party browser bundles (PDF.js, Tesseract, Excel reader). Lint
+    // rules such as no-this-alias fire thousands of times on minified code.
+    "public/assets/**",
   ]),
   {
     files: ["components/ui/**/*.{ts,tsx}", "hooks/use-mobile.ts"],

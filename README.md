@@ -1,5 +1,7 @@
 # Attendance Maxxing
 
+[![CI](https://github.com/mav1730/attendance-maxxing/actions/workflows/ci.yml/badge.svg)](https://github.com/mav1730/attendance-maxxing/actions/workflows/ci.yml)
+
 Attendance Maxxing turns a weekly college timetable into a leave plan. Set an attendance target, pick the breaks you want, and see how taking a day off changes each subject’s forecast.
 
 ## Try a plan
