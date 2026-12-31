@@ -2,17 +2,36 @@
 
 Attendance Maxxing turns a weekly college timetable into a leave plan. Set an attendance target, pick the breaks you want, and see how taking a day off changes each subject’s forecast.
 
+![Home](docs/home.png)
+
+The basic planner runs without an account or API keys. Local OCR handles scans. Supabase account saves and hosted vision providers are optional.
+
 ## Try a plan
 
 1. Import the [sample timetable](public/example.pdf), upload your own timetable, or build a week manually.
 2. Review the detected periods, select your batch and minor, and set the attendance units for lectures and labs.
 3. Enter teaching dates, holidays, attendance so far and target percentages. Pin a day off or mark a day you’ll attend to recalculate the plan.
 
-The basic planner runs without an account or API keys. Local OCR handles scans. Supabase account saves and hosted vision providers are optional.
+Once the app is running, open `/how-it-works` for the step-by-step guide (see also [docs/how-it-works.png](docs/how-it-works.png)).
+
+## Tech stack
+
+| Layer | Choice |
+| --- | --- |
+| App | [Next.js](https://nextjs.org/) 16 (App Router), React 19 |
+| Language | JavaScript and TypeScript (`"type": "module"`) |
+| Styling | Tailwind CSS 4, local site CSS |
+| Auth / cloud plans | [Supabase](https://supabase.com/) Auth + `attendance_plans` table (optional) |
+| Timetable reading | PDF.js, Tesseract.js (browser), spreadsheet parsers; optional Gemini / Groq vision |
+| Planning | `lib/plan.mjs` via `POST /api/plan` |
+| Tests | Node’s built-in test runner (`node --test`) |
+| Deploy target | Vercel (Next.js preset, repository root) |
+
+Node.js **22.13 or newer** is required (`engines` in `package.json`). npm is the package manager.
 
 ## Run locally
 
-Use Node.js 22.13 or newer and npm. From the project root, run
+Use Node.js 22.13 or newer and npm. Clone this repository, then from the project root run:
 
 ```bash
 npm ci
@@ -21,19 +40,28 @@ npm run dev
 
 Open [localhost:5173](http://localhost:5173). Try the [sample timetable](public/example.pdf) or [CSV](public/sample.csv). Without keys the reader uses local OCR.
 
+Optional environment variables live in [`.env.example`](.env.example). Copy names into `.env.local` beside `package.json` only when you need vision providers or Supabase login. Leave unused keys blank. Never put secret or service-role keys in the browser-facing `NEXT_PUBLIC_*` variables.
+
 ```bash
+cp .env.example .env.local   # optional
 npm test
 npm run build
 npm start
 ```
 
-The default commands use Next.js and Node route handlers. For Vercel, use the Next.js preset with the repository root as the project directory. The previous Vinext worker configuration is no longer used by the default commands.
+| Script | What it does |
+| --- | --- |
+| `npm run dev` | Next.js dev server on port **5173** |
+| `npm test` | Runs `tests/*.test.mjs` |
+| `npm run build` | Production Next.js build |
+| `npm start` | Serves the production build on port **5173** |
+| `npm run lint` | ESLint (Next core-web-vitals + TypeScript) |
 
 ## Optional Supabase login
 
 Students can build a plan without an account. The browser keeps the most recent plan. Once configured, the last screen offers **Save your progress?**. Choosing **Save to account** opens `/login` for email and password authentication. After signing in, confirm the save or replacement of the existing cloud copy. Each account has one plan. Later edits stay local until saved again.
 
-1. In the Supabase project for Attendance Maxxing, run [the migration](supabase/migrations/202612210001_attendance_plans.sql) once in the SQL editor. It creates the plan table and owner-only row policies.
+1. In the Supabase project for Attendance Maxxing, run [the migration](supabase/migrations/202612210001_attendance_plans.sql) once in the SQL editor. It creates the `attendance_plans` table and owner-only row policies.
 2. Enable email signups in Supabase Auth. Set the Site URL to the production origin. Add the full URLs for `/login` and `/login?save=1` on that origin to the redirect allowlist. For local development add the same paths on `http://localhost:5173`. If confirmation opens in another tab, return to the original tab after confirming and sign in to finish saving.
 3. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in Vercel and redeploy. Use the project's publishable key. Never use a secret or service-role key. For local development put the same settings in `.env.local` and restart Next.js.
 4. Build a plan, save it, then choose **Log in** on another browser and **Open saved plan**. Sign out from the account screen. **Forget on this device** removes only the local plan. On a shared device, sign out and clear the browser copy.
@@ -58,6 +86,34 @@ AI scan uses Groq first when configured, then tries Gemini once if the first sca
 
 The app does not write scans to its database or filesystem. The browser saves one plan locally after calculation. The planning endpoint receives the reviewed schedule and rules. The vision route has a per-instance request limit. Configure provider quotas and deployment-level rate limits before making a paid key available on a public deployment.
 
+## How leave projections work
+
+Planning is a pure calculation in [`lib/plan.mjs`](lib/plan.mjs), exposed as `POST /api/plan`.
+
+1. **Build the calendar.** Walk each day from teaching start to end (up to one year). Apply Saturday rules, holidays (no classes that day), must-attend days, credited events (present without attending), and uncredited absences (missed units).
+2. **Count attendance units.** Only classes with policy `count` contribute, according to the chosen mode (`each` subject, `overall`, `both`, or `theory` without labs). Lab and per-subject targets can differ. Prior held/present totals seed the first checkpoint when you are mid-semester.
+3. **Spend the leave budget.** For each checkpoint window the planner computes how many units you can still miss without going below target. Pinned leave and uncredited event days consume that budget first. Remaining free class days become suggested leave (`Off`), scored by break style (long / spread / weekends / lightest load) and commute length.
+4. **Surface the forecast.** The timeline and per-period totals show projected attended vs held. Failures list subjects that need more attendance units before the window ends.
+
+Pins (`Take this day off` / `I’ll attend`) force a day out of or into the suggestion set and the rest of the plan recalculates around them.
+
+## Project structure
+
+```
+app/                 Next.js routes and UI (home planner, login, how-it-works)
+  api/extract/       Optional vision timetable scan
+  api/plan/          Leave-plan calculation
+components/ui/       shadcn-style UI primitives
+lib/                 Reader, planner, cloud snapshot helpers
+  extraction/        Grid rebuild, subjects, vision, spreadsheet helpers
+supabase/migrations/ SQL for attendance_plans + RLS
+tests/               Node test suite (engine, extraction, slots, cloud)
+public/              Sample PDF/CSV, brand assets, client OCR/PDF helpers
+docs/                Screenshots for this README
+```
+
+`db/` and `drizzle/` hold an empty Drizzle schema placeholder; cloud plans use Supabase, not Drizzle, today. `worker/` and Vinext/Cloudflare tooling remain in the tree but are not used by the default `dev` / `build` / `start` scripts.
+
 ## Implementation
 
 - [Reader](lib/read.mjs) uses PDF.js coordinates, Tesseract.js words and spreadsheet cells. It tries OCR for incomplete text mappings. The [pixel analysis](lib/extraction/pixels.mjs) preserves dark headers and checks for missing separators.
@@ -71,7 +127,17 @@ The reader works best with English weekday headings and explicit time ranges. Ch
 
 The suite covers both timetable orientations, stacked time headings, merged sessions, batch alternatives, tutorials, aliases, partial PDF recovery, API validation and attendance budgets. Vision tests simulate provider responses and need no credentials. For a real benchmark, compare against a manually checked schedule and count a match only when day, start, end, subject, type and batch all agree. Count omitted sessions, extra guesses and unresolved slots separately.
 
+```bash
+npm test
+```
+
+## Deploy
+
+For Vercel, use the Next.js preset with the repository root as the project directory. Set any needed variables from `.env.example` in the project environment. Production loads Vercel Web Analytics when `VERCEL_ENV=production`. The previous Vinext worker configuration is no longer used by the default commands.
+
 ## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for branch and pull-request workflow, tests and code style.
 
 To report a timetable parsing problem, include the expected day, time, subject and group alongside the actual result. Use a synthetic or anonymized sample. For planner changes, include a small schedule with the expected attendance totals and run `npm test` before opening a pull request.
 
